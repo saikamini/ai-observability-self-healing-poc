@@ -1,0 +1,33 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: eligibility-service
+  ai:
+    ollama:
+      base-url: ${OLLAMA_URL:http://localhost:11434}
+      chat:
+        options:
+          model: qwen2.5-coder:7b
+          temperature: 0.1
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:healing-schema.sql
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/eligibility}
+    username: ${DB_USER:poc}
+    password: ${DB_PASSWORD:poc-local-only}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+app:
+  ai:
+    enabled: false
+    source-root: ${AI_SOURCE_ROOT:/opt/poc/source}
+  downstream-url: ${DOWNSTREAM_URL:http://localhost:8082}
+
+logging:
+  structured:
+    format:
+      console: logstash

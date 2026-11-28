@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: eligibility
+      POSTGRES_USER: poc
+      POSTGRES_PASSWORD: poc-local-only
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poc -d eligibility"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  downstream-service:
+    build:
+      context: .
+      args: {SERVICE: downstream-service}
+      target: standard-runtime
+    ports: ["127.0.0.1:8082:8082"]
+  ollama:
+    image: ollama/ollama:0.9.6
+    volumes:
+      - ollamadata:/root/.ollama
+  eligibility-service:
+    build:
+      context: .
+      args: {SERVICE: eligibility-service}
+      target: healing-runtime
+    environment:
+      APP_DEMO_EXCEPTION_ENABLED: ${APP_DEMO_EXCEPTION_ENABLED:-false}
+      APP_HEALING_ENABLED: ${APP_HEALING_ENABLED:-false}
+      APP_AI_ENABLED: ${APP_AI_ENABLED:-false}
+      SPRING_AI_OLLAMA_BASE_URL: http://ollama:11434
+      DB_URL: jdbc:postgresql://postgres:5432/eligibility
+      DOWNSTREAM_URL: http://downstream-service:8082
+    depends_on:
+      postgres: {condition: service_healthy}
+      downstream-service: {condition: service_started}
+    volumes:
+      - healingwork:/var/healing
+    ports: ["127.0.0.1:8081:8081"]
+  api-gateway:
+    build:
+      context: .
+      args: {SERVICE: api-gateway}
+      target: standard-runtime
+    environment:
+      ELIGIBILITY_URL: http://eligibility-service:8081
+    depends_on: [eligibility-service]
+    ports: ["127.0.0.1:8080:8080"]
+  loki:
+    image: grafana/loki:3.4.2
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    ports: ["127.0.0.1:3100:3100"]
+    volumes:
+      - lokidata:/loki
+  alloy:
+    image: grafana/alloy:v1.8.3
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./logging/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloydata:/var/lib/alloy
+    depends_on: [loki]
+volumes:
+  healingwork:
+  ollamadata:
+  lokidata:
+  alloydata:
+  pgdata:
