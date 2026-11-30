@@ -9,6 +9,8 @@ COPY --from=build /src/services/eligibility-service/src/main/java /opt/poc/sourc
 ENTRYPOINT ["java","-jar","/app.jar"]
 
 FROM maven:3.9.9-eclipse-temurin-21 AS healing-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends git gh docker.io && rm -rf /var/lib/apt/lists/*
+COPY scripts/embedded-publish.sh scripts/embedded-validate.sh /opt/poc/scripts/
 COPY --from=build /app.jar /app.jar
 COPY --from=build /src/services/eligibility-service/src/main/java /opt/poc/source
 COPY --from=build /src/pom.xml /opt/poc/project/pom.xml

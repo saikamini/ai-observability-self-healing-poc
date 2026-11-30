@@ -1,0 +1,11 @@
+services:
+  eligibility-service:
+    environment:
+      APP_PUBLICATION_ENABLED: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    secrets:
+      - github_token
+secrets:
+  github_token:
+    file: ${HEALING_TOKEN_FILE:?Set HEALING_TOKEN_FILE to a local token file outside the repository}

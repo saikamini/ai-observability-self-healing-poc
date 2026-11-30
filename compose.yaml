@@ -25,12 +25,16 @@ services:
     volumes:
       - ollamadata:/root/.ollama
   eligibility-service:
+    image: ai-self-healing-eligibility:local
     build:
       context: .
       args: {SERVICE: eligibility-service}
       target: healing-runtime
     environment:
       APP_DEMO_EXCEPTION_ENABLED: ${APP_DEMO_EXCEPTION_ENABLED:-false}
+      APP_PUBLICATION_ENABLED: ${APP_PUBLICATION_ENABLED:-false}
+      HEALING_GITHUB_REPO: ${HEALING_GITHUB_REPO:-}
+      HEALING_BASE_BRANCH: ${HEALING_BASE_BRANCH:-main}
       APP_HEALING_ENABLED: ${APP_HEALING_ENABLED:-false}
       APP_AI_ENABLED: ${APP_AI_ENABLED:-false}
       SPRING_AI_OLLAMA_BASE_URL: http://ollama:11434
