@@ -2,6 +2,6 @@ package com.poc.eligibilityservice;
 public class EligibilityInput {
     // Contract: missing or blank member IDs are ineligible.
     public boolean isValid(String memberId) {
-        return !memberId.trim().isEmpty();
+        return memberId != null && !memberId.trim().isEmpty();
     }
 }
