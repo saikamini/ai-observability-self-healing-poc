@@ -4,7 +4,6 @@ import java.nio.file.*;
 import java.util.concurrent.TimeUnit;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -12,15 +11,10 @@ import org.springframework.stereotype.Component;
 public class SelfHealingOrchestrator {
     private final JdbcTemplate jdbc;
     public SelfHealingOrchestrator(JdbcTemplate jdbc) { this.jdbc=jdbc; }
-    @Scheduled(fixedDelay=10000, initialDelay=10000)
-    public void publishNext() {
-        var rows=jdbc.queryForList("SELECT incident_id, fix_workspace FROM embedded_healing_incidents WHERE fix_status='FIX_GENERATED' AND class_name='com.poc.eligibilityservice.EligibilityInput' ORDER BY incident_id LIMIT 1");
-        if(rows.isEmpty()) return;
-        var row=rows.getFirst(); long id=((Number)row.get("incident_id")).longValue();
-        if(jdbc.update("UPDATE embedded_healing_incidents SET fix_status='FIX_VALIDATING',fix_error=NULL WHERE incident_id=? AND fix_status='FIX_GENERATED'",id)!=1)return;
+    public void publish(long id, String work) {
+        jdbc.update("UPDATE embedded_healing_incidents SET fix_status='FIX_VALIDATING',fix_error=NULL WHERE incident_id=?",id);
         String stage="VALIDATION";
         try {
-            String work=(String)row.get("fix_workspace");
             String sha=run(id,work,"validate","");
             if(!sha.matches("[0-9a-f]{40}:[0-9a-f]{64}"))throw new IllegalStateException("Invalid base revision");
             jdbc.update("UPDATE embedded_healing_incidents SET fix_status='FIX_VALIDATED' WHERE incident_id=?",id);

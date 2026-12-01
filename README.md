@@ -15,14 +15,13 @@ flowchart TD
       H --> O[SelfHealingOrchestrator]
     end
     E -->|Unhandled exception| C
-    I --> P[(PostgreSQL)]
-    P -->|DETECTED| A
+    I -->|Audit insert and deduplication| P[(PostgreSQL)]
+    I -->|Asynchronous direct dispatch| A
     A -->|Spring AI ChatClient| L[Ollama / Qwen2.5-Coder 7B]
     L -->|Root cause and recommendation| A
     H <-->|Source correction and JUnit test| L
     A -->|ANALYZED| P
     H -->|FIX_GENERATED| P
-    P -->|Pending candidate| O
     O --> V[Disposable Maven validation container]
     V -->|Tests pass| G[Git branch / commit / push]
     G --> PR[GitHub pull request]
@@ -41,14 +40,14 @@ Alloy and Loki provide centralized logging. They do not trigger the AI workflow.
 
 1. A request reaches the eligibility service. `CorrelationFilter` assigns or propagates a correlation ID, logs an unhandled exception, calls `IncidentService.capture`, and rethrows the exception. The original request is not repaired in place.
 2. `IncidentCapture` extracts root exception details and a fingerprint. `IncidentService` asynchronously persists the incident in PostgreSQL with `status=DETECTED`. Repeated fingerprints update occurrence counts; duplicate fingerprint/correlation-ID pairs are suppressed. Successful requests do not create incident records.
-3. `AiAnalysisWorker` polls for detected incidents (10-second fixed delay). It reads the relevant Java source from `/opt/poc/source`, sends the source and exception evidence through Spring AI `ChatClient` to Ollama, and receives structured root cause, evidence and recommended fix. PostgreSQL stores the analysis and `status=ANALYZED`.
-4. `SelfHealingWorker` polls analyzed incidents (15-second fixed delay). For the supported `EligibilityInput.isValid` null-pointer defect, it claims the incident as `FIX_GENERATING`, creates a workspace under `/var/healing/incident-...`, and calls the model again to generate complete corrected Java source and a JUnit 5 regression test. It saves `original.java.txt`, `candidate.java.txt` and `GeneratedEligibilityInputTest.java`, then sets `FIX_GENERATED`.
-5. `SelfHealingOrchestrator` polls generated candidates (10-second fixed delay) when publication is enabled. A conditional database update claims the candidate as `FIX_VALIDATING`. It invokes `scripts/embedded-publish.sh` in validation mode, which clones the configured remote base branch, checks that the original source matches, and launches a disposable validation container.
+3. For a newly registered fingerprint, `IncidentService` immediately dispatches the captured exception to a bounded background executor, which directly calls `AiAnalysisWorker`. It reads the relevant Java source from `/opt/poc/source`, sends the source and exception evidence through Spring AI `ChatClient` to Ollama, and receives structured root cause, evidence and recommended fix. PostgreSQL stores the analysis and `status=ANALYZED`.
+4. The executor directly calls `SelfHealingWorker` with the captured exception and returned analysis. For the supported `EligibilityInput.isValid` null-pointer defect, it records `FIX_GENERATING`, creates a workspace under `/var/healing/incident-...`, and calls the model again to generate complete corrected Java source and a JUnit 5 regression test. It saves `original.java.txt`, `candidate.java.txt` and `GeneratedEligibilityInputTest.java`, then sets `FIX_GENERATED`.
+5. The executor directly calls `SelfHealingOrchestrator` with the generated workspace when publication is enabled. It records `FIX_VALIDATING`. It invokes `scripts/embedded-publish.sh` in validation mode, which clones the configured remote base branch, checks that the original source matches, and launches a disposable validation container.
 6. `scripts/embedded-validate.sh` runs offline Maven tests. The generated regression test must fail on the original code with a NullPointerException. The corrected code must pass the module tests and an independent contract test (null, empty and whitespace return false; nonblank returns true). The validation container has no network, GitHub token or Docker socket. On success the orchestrator records `FIX_VALIDATED`.
 7. The orchestrator invokes `embedded-publish.sh` in publication mode. It checks the base commit and candidate hash against the validated values, creates `ai-healing/incident-<id>`, commits only the corrected source and generated regression test, pushes the branch and invokes `gh pr create`. The PR uses the configured GitHub credentials; the commit author is `POC AI Healing`.
 8. The orchestrator stores `fix_status=PR_CREATED` and `pr_url` in PostgreSQL. No manual worker invocation is required. The PR is not automatically merged or deployed.
 
-The scheduled stages are asynchronous, not one synchronous model call. CPU inference and Maven validation can take several minutes. Fixed delays are scheduling intervals, not guaranteed completion times.
+There are no scheduled database scans. The initial atomic INSERT/UPDATE RETURNING supplies the incident ID and suppresses duplicate fingerprints; subsequent stages pass Java objects directly and write audit status. PostgreSQL must be available for registration and audit writes. AI analysis retries up to three times in the same task. CPU inference and Maven validation can take several minutes. The bounded in-memory queue is not durable; interrupted tasks and pre-existing incidents are not automatically replayed.
 
 ## Technology stack
 
@@ -186,8 +185,8 @@ Stop only when validation/publication is idle. Named volumes retain incident dat
 - The current automatic correction supports only the synthetic `EligibilityInput.isValid` NullPointerException. General exception capture and RCA do not imply arbitrary automatic code repair.
 - The trusted eligibility container has Docker socket access, granting powerful host-equivalent Docker control. This is not a production-safe architecture. The generated code executes in a restricted disposable container, but that isolation is not a complete security guarantee.
 - Use synthetic source and data only, particularly with a public repository. Do not send patient data, credentials or sensitive production logs to the model or GitHub.
-- Conditional claims prevent concurrent processing of the same generated candidate. Publication uses a deterministic branch and does not force-push; crash recovery and complete duplicate prevention are not certified.
-- Earlier foundation, centralized logging, incident detection, RCA and candidate validation were exercised locally. Automatic PR creation with the embedded orchestrator has been reported successful on macOS. Final PR contents, persisted PR URL, fresh end-to-end replay, post-deployment recovery and Windows compatibility remain to be verified.
+- Atomic fingerprint registration prevents duplicate dispatch for the same fingerprint. Publication uses a deterministic branch and does not force-push; crash recovery and complete duplicate prevention are not certified.
+- Earlier foundation, centralized logging, incident detection, RCA and candidate validation were exercised locally. Automatic PR creation with the embedded orchestrator has been reported successful on macOS. The event-driven refactor has not yet been compiled or runtime-tested. Final PR contents, persisted PR URL, fresh end-to-end replay, post-deployment recovery and Windows compatibility remain to be verified.
 - No automatic merge, deployment, infrastructure remediation, Prometheus, Grafana dashboards, Jaeger or OpenTelemetry instrumentation is required for this POC.
 
 Historical phase documentation and scripts are retained for reference. The current automatic publication path is `SelfHealingOrchestrator` → `embedded-publish.sh` → `embedded-validate.sh` / GitHub CLI, not the legacy `phase6-worker.sh`.
